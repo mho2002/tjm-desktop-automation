@@ -90,50 +90,62 @@ def template_candidates(image: Image.Image, *, instruction: str) -> list[Candida
     bgr = _pil_to_bgr(image)
     height, width = bgr.shape[:2]
     usable_height = int(height * 0.92)
-    gray = cv2.cvtColor(bgr[:usable_height, :, :], cv2.COLOR_BGR2GRAY)
-    screen_edges = cv2.Canny(gray, 40, 120)
-    candidates: list[CandidateBox] = []
-    counter = itertools.count(1)
-    for template in templates[:6]:
-        for size in ((28, 28), (32, 32), (40, 40), (48, 48), (64, 64)):
+    screen = bgr[:usable_height, :, :]
+    raw_hits: list[tuple[float, int, int, tuple[int, int], int]] = []
+    for template_index, template in enumerate(templates[:6]):
+        for size in ((32, 32), (48, 48), (64, 64), (80, 80), (96, 96), (112, 112)):
             if size[0] >= width or size[1] >= usable_height:
                 continue
-            templ = _template_edges(template, size)
-            if np.count_nonzero(templ) < 5:
-                continue
-            result = cv2.matchTemplate(screen_edges, templ, cv2.TM_CCOEFF_NORMED)
+            rgba = template.convert("RGBA").resize(size, Image.Resampling.LANCZOS)
+            # Transparent icon pixels become black here; normalized correlation is still
+            # effective because the non-transparent icon structure dominates the patch.
+            templ = cv2.cvtColor(np.array(rgba.convert("RGB")), cv2.COLOR_RGB2BGR)
+            result = cv2.matchTemplate(screen, templ, cv2.TM_CCOEFF_NORMED)
             if result.size == 0:
                 continue
-            max_value = float(result.max())
-            threshold = max(0.42, max_value - 0.035)
-            ys, xs = np.where(result >= threshold)
-            scored_points = sorted(
-                ((float(result[y, x]), int(x), int(y)) for y, x in zip(ys, xs, strict=False)),
-                reverse=True,
-            )[:12]
-            for score, x, y in scored_points:
-                pad_x = max(14, size[0] // 2)
-                pad_y_top = max(10, size[1] // 3)
-                pad_y_bottom = max(30, size[1])
-                box = _clip_box(
-                    (x - pad_x, y - pad_y_top, x + size[0] + pad_x, y + size[1] + pad_y_bottom),
-                    width,
-                    height,
-                )
-                if box is None:
-                    continue
-                x1, y1, x2, y2 = box
-                confidence = max(0.0, min(0.95, 0.25 + score * 0.70))
-                candidates.append(
-                    CandidateBox(
-                        id=f"template_{next(counter)}",
-                        box=box,
-                        center=((x1 + x2) // 2, (y1 + y2) // 2),
-                        confidence=confidence,
-                        method="local_resource_template",
-                        explanation="Matched a locally extracted Notepad icon resource.",
-                    )
-                )
+            _min_value, max_value, _min_location, max_location = cv2.minMaxLoc(result)
+            raw_hits.append((float(max_value), int(max_location[0]), int(max_location[1]), size, template_index))
+    if not raw_hits:
+        return []
+
+    raw_hits.sort(reverse=True, key=lambda item: item[0])
+    best_score = raw_hits[0][0]
+    if best_score < 0.58:
+        return []
+
+    candidates: list[CandidateBox] = []
+    counter = itertools.count(1)
+    for score, x, y, size, template_index in raw_hits:
+        # Keep only the strongest local peaks. This avoids turning many generic
+        # document-looking icons into artificial ambiguity while still surfacing
+        # near-tie duplicate Notepad matches.
+        if score < best_score - 0.035:
+            continue
+        pad_x = max(16, size[0] // 5)
+        pad_y_top = max(8, size[1] // 10)
+        pad_y_bottom = max(34, size[1] // 3)
+        box = _clip_box(
+            (x - pad_x, y - pad_y_top, x + size[0] + pad_x, y + size[1] + pad_y_bottom),
+            width,
+            height,
+        )
+        if box is None:
+            continue
+        x1, y1, x2, y2 = box
+        confidence = max(0.0, min(0.97, 0.15 + score))
+        candidates.append(
+            CandidateBox(
+                id=f"template_{next(counter)}",
+                box=box,
+                center=((x1 + x2) // 2, (y1 + y2) // 2),
+                confidence=confidence,
+                method="local_resource_template",
+                explanation=(
+                    "Matched a locally extracted Notepad icon resource "
+                    f"(template {template_index}, score {score:.2f})."
+                ),
+            )
+        )
     return candidates
 
 
