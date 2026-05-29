@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import time
 from pathlib import Path
 
@@ -54,15 +55,84 @@ def _set_save_dialog_filename(dialog, target_path: Path) -> None:
     edit.set_edit_text(str(target_path))
 
 
+def _foreground_window_info() -> tuple[int, str, str]:
+    user32 = ctypes.windll.user32
+    hwnd = int(user32.GetForegroundWindow())
+    title = ctypes.create_unicode_buffer(512)
+    class_name = ctypes.create_unicode_buffer(256)
+    if hwnd:
+        user32.GetWindowTextW(hwnd, title, len(title))
+        user32.GetClassNameW(hwnd, class_name, len(class_name))
+    return hwnd, title.value, class_name.value
+
+
+def _window_info(hwnd: int) -> tuple[str, str, bool]:
+    user32 = ctypes.windll.user32
+    title = ctypes.create_unicode_buffer(512)
+    class_name = ctypes.create_unicode_buffer(256)
+    user32.GetWindowTextW(hwnd, title, len(title))
+    user32.GetClassNameW(hwnd, class_name, len(class_name))
+    return title.value, class_name.value, bool(user32.IsWindowVisible(hwnd))
+
+
+def _is_save_dialog(title: str, class_name: str) -> bool:
+    return class_name == "#32770" and "save" in title.casefold()
+
+
+def _find_visible_save_dialog_handle() -> int | None:
+    user32 = ctypes.windll.user32
+    handles: list[int] = []
+    callback_type = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+    def callback(hwnd, _lparam) -> bool:
+        title, class_name, visible = _window_info(int(hwnd))
+        if visible and _is_save_dialog(title, class_name):
+            handles.append(int(hwnd))
+            return False
+        return True
+
+    user32.EnumWindows(callback_type(callback), None)
+    return handles[0] if handles else None
+
+
+def _wait_for_save_dialog(timeout_seconds: float):
+    from pywinauto import Desktop
+
+    desktop = Desktop(backend="uia")
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        hwnd, title, class_name = _foreground_window_info()
+        if hwnd and _is_save_dialog(title, class_name):
+            return desktop.window(handle=hwnd)
+        save_dialog_handle = _find_visible_save_dialog_handle()
+        if save_dialog_handle is not None:
+            return desktop.window(handle=save_dialog_handle)
+        for window in desktop.windows():
+            try:
+                if _is_save_dialog(window.window_text(), window.element_info.class_name):
+                    return window
+            except Exception:
+                pass
+        time.sleep(0.1)
+    raise NotepadAutomationError("Save As dialog was not found")
+
+
 def save_as(target_path: Path, timeout_seconds: float = 10.0) -> None:
     """Save the current Notepad document through the Save As dialog."""
     import pyautogui
     from pywinauto import Desktop
 
-    pyautogui.hotkey("ctrl", "s")
     desktop = Desktop(backend="uia")
-    dialog = desktop.window(title_re=r".*(Save As|Save).*")
     try:
+        try:
+            dialog = _wait_for_save_dialog(0.5)
+        except Exception:
+            pyautogui.hotkey("ctrl", "shift", "s")
+            try:
+                dialog = _wait_for_save_dialog(timeout_seconds)
+            except Exception:
+                pyautogui.hotkey("ctrl", "s")
+                dialog = _wait_for_save_dialog(timeout_seconds)
         dialog.wait("visible", timeout=timeout_seconds)
         dialog.set_focus()
         _set_save_dialog_filename(dialog, target_path)
