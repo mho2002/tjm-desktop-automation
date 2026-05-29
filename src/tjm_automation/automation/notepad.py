@@ -29,6 +29,73 @@ def wait_for_notepad(timeout_seconds: float = 10.0):
     raise NotepadAutomationError(f"Notepad did not launch in time: {last_error}")
 
 
+def find_notepad_windows():
+    """Return visible Notepad windows without opening a new Notepad process."""
+    from pywinauto import Desktop
+
+    windows = []
+    for window in Desktop(backend="uia").windows():
+        try:
+            title = window.window_text()
+            class_name = window.element_info.class_name
+            if "notepad" in title.casefold() and class_name == "Notepad":
+                windows.append(window)
+        except Exception:
+            pass
+    return windows
+
+
+def _click_discard_save_prompt(timeout_seconds: float = 3.0) -> bool:
+    from pywinauto import Desktop
+
+    desktop = Desktop(backend="uia")
+    button_titles = (
+        "Don't Save",
+        "Don't save",
+        "Do not save",
+        "No",
+        "Discard",
+    )
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        for window in desktop.windows():
+            for title in button_titles:
+                try:
+                    button = window.child_window(title=title, control_type="Button")
+                    if button.exists(timeout=0.1):
+                        button.click_input()
+                        return True
+                except Exception:
+                    pass
+        time.sleep(0.1)
+    return False
+
+
+def close_existing_notepads_without_saving(timeout_seconds: float = 5.0) -> int:
+    """Close already-open Notepad windows and discard unsaved prompts."""
+    closed_count = 0
+    for window in find_notepad_windows():
+        try:
+            window.set_focus()
+            window.close()
+            _click_discard_save_prompt(timeout_seconds=2.0)
+            deadline = time.monotonic() + timeout_seconds
+            while time.monotonic() < deadline:
+                try:
+                    if not window.exists(timeout=0.2):
+                        closed_count += 1
+                        break
+                    _click_discard_save_prompt(timeout_seconds=0.5)
+                except Exception:
+                    closed_count += 1
+                    break
+            else:
+                raise NotepadAutomationError("existing Notepad window did not close")
+        except Exception as exc:
+            raise NotepadAutomationError(f"could not close existing Notepad: {exc}") from exc
+    return closed_count
+
+
 def paste_content(content: str) -> bool:
     """Paste content into the focused Notepad window and restore text clipboard."""
     from tjm_automation.automation.input_controller import clipboard_text, paste_text

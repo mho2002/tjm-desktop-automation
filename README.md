@@ -60,6 +60,14 @@ Evidence capture for the current icon position:
 uv run tjm-automation collect-evidence
 ```
 
+Open-only debugging workflow. This closes any existing Notepad window without
+saving, visually launches Notepad through the desktop shortcut, and stops before
+pasting or saving:
+
+```powershell
+uv run tjm-automation open-only
+```
+
 Full automation, only after manual validation approval:
 
 ```powershell

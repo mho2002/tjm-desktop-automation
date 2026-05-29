@@ -38,6 +38,15 @@ uv run tjm-automation collect-evidence
 
 ## 3. Full Automation
 
+Optional open-only debugging check:
+
+```powershell
+uv run tjm-automation open-only
+```
+
+This command closes any existing Notepad window without saving, reopens Notepad
+through the visually detected desktop shortcut, and stops without saving files.
+
 Only after the detection evidence is acceptable, run:
 
 ```powershell

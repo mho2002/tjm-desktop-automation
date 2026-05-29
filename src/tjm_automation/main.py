@@ -7,6 +7,7 @@ import typer
 from tjm_automation.config import AppConfig
 from tjm_automation.runner import collect_evidence as collect_evidence_workflow
 from tjm_automation.runner import detect_only as detect_only_workflow
+from tjm_automation.runner import open_only as open_only_workflow
 from tjm_automation.runner import run_full_automation
 from tjm_automation.windows_utils import run_preflight
 
@@ -75,6 +76,24 @@ def collect_evidence() -> None:
     )
     if not result.found:
         raise typer.Exit(code=2)
+
+
+@app.command("open-only")
+def open_only(
+    instruction: Annotated[
+        str,
+        typer.Option(
+            "--instruction",
+            help="Future grounding instruction.",
+        ),
+    ] = "Find the Notepad desktop shortcut icon.",
+) -> None:
+    """Close any open Notepad, visually launch Notepad, and stop before saving."""
+    result, artifacts = open_only_workflow(AppConfig(), instruction=instruction)
+    typer.echo(
+        f"Opened Notepad center={result.center} confidence={result.confidence:.2f} "
+        f"artifacts={artifacts.root}"
+    )
 
 
 def cli() -> None:

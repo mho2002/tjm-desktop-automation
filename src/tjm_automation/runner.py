@@ -14,7 +14,13 @@ from tjm_automation.artifacts import (
 )
 from tjm_automation.automation.desktop import show_desktop
 from tjm_automation.automation.input_controller import double_click
-from tjm_automation.automation.notepad import close_notepad, paste_content, save_as, wait_for_notepad
+from tjm_automation.automation.notepad import (
+    close_existing_notepads_without_saving,
+    close_notepad,
+    paste_content,
+    save_as,
+    wait_for_notepad,
+)
 from tjm_automation.config import AppConfig
 from tjm_automation.data_sources import format_post, load_posts, post_filename
 from tjm_automation.grounding import LocalGrounder
@@ -137,6 +143,25 @@ def run_full_automation(
     for index, post in enumerate(posts, start=1):
         _run_one_post(post, index, instruction, config, artifacts, target_dir)
     return artifacts
+
+
+def open_only(
+    config: AppConfig,
+    *,
+    instruction: str = "Find the Notepad desktop shortcut icon.",
+) -> tuple[GroundingResult, RunArtifacts]:
+    """Close existing Notepad windows, visually launch Notepad, then stop."""
+    artifacts = RunArtifacts.create(config, "open_only")
+    closed_count = close_existing_notepads_without_saving(timeout_seconds=5)
+    artifacts.logger.log("existing_notepad_closed", count=closed_count, policy="discard_unsaved")
+    require_preflight(config)
+    result = ground_with_retries(instruction, config, artifacts, show_desktop_first=True)
+    if not result.found or result.center is None:
+        raise AutomationSafetyError("Notepad icon was not found for open-only workflow")
+    double_click(result.center)
+    window = wait_for_notepad(timeout_seconds=10)
+    artifacts.logger.log("notepad_opened", title=window.window_text())
+    return result, artifacts
 
 
 def _run_one_post(
