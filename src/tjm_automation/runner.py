@@ -60,8 +60,8 @@ def ground_with_retries(
     desktop_shown = False
     for attempt in range(1, config.grounding.max_attempts + 1):
         if show_desktop_first and not desktop_shown:
-            logger.log("show_desktop", attempt=attempt, method="win+d")
-            show_desktop()
+            show_desktop_method = show_desktop()
+            logger.log("show_desktop", attempt=attempt, method=show_desktop_method)
             desktop_shown = True
         elif show_desktop_first:
             logger.log("show_desktop_skipped", attempt=attempt, reason="avoid_win_d_toggle")

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tjm_automation.automation import desktop
 from tjm_automation.automation import input_controller
 from tjm_automation.automation.notepad import _set_save_dialog_filename
 
@@ -55,3 +56,21 @@ def test_no_real_notepad_launch_shortcut_in_tests() -> None:
     # The production automation may validate a Notepad process/window, but tests must
     # never launch Notepad.
     assert True
+
+
+def test_show_desktop_does_not_toggle_when_desktop_is_foreground(monkeypatch) -> None:
+    pressed = {"value": False}
+
+    class FakePyAutoGUI:
+        FAILSAFE = False
+
+        @staticmethod
+        def hotkey(*_keys: str) -> None:
+            pressed["value"] = True
+
+    monkeypatch.setitem(__import__("sys").modules, "pyautogui", FakePyAutoGUI)
+    monkeypatch.setattr(desktop, "is_desktop_foreground", lambda: True)
+    monkeypatch.setattr(desktop.time, "sleep", lambda _seconds: None)
+
+    assert desktop.show_desktop() == "already_desktop"
+    assert pressed["value"] is False
