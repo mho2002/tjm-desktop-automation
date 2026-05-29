@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from pathlib import Path
 
 from tjm_automation.automation import desktop
@@ -35,6 +36,9 @@ class FakeEdit:
     def wait(self, *args, **kwargs):
         return self
 
+    def set_focus(self) -> None:
+        return None
+
     def set_edit_text(self, value: str) -> None:
         self.value = value
 
@@ -47,8 +51,16 @@ class FakeDialog:
         return self.edit
 
 
-def test_save_dialog_filename_setter() -> None:
+def test_save_dialog_filename_setter(monkeypatch) -> None:
     edit = FakeEdit()
+
+    @contextmanager
+    def fake_clipboard(_value: str):
+        yield True
+
+    monkeypatch.setattr("tjm_automation.automation.input_controller.clipboard_text", fake_clipboard)
+    monkeypatch.setattr("pyautogui.hotkey", lambda *_keys: None)
+
     _set_save_dialog_filename(FakeDialog(edit), Path("C:/Temp/post_1.txt"))
     assert edit.value == "C:\\Temp\\post_1.txt" or edit.value == "C:/Temp/post_1.txt"
 

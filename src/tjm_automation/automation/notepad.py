@@ -39,20 +39,52 @@ def paste_content(content: str) -> bool:
 
 
 def _set_save_dialog_filename(dialog, target_path: Path) -> None:
-    edit = None
+    import pyautogui
+
+    from tjm_automation.automation.input_controller import clipboard_text
+
+    target_value = str(target_path)
+    edit = _find_filename_edit(dialog)
+    edit.set_focus()
+    try:
+        edit.set_edit_text(target_value)
+    except Exception:
+        pass
+
+    # Windows 11 common dialogs may expose several Edit controls with the same
+    # automation id. Keyboard replacement after focusing the real File name box
+    # makes the path assignment visible to the dialog itself.
+    with clipboard_text(target_value):
+        pyautogui.hotkey("ctrl", "a")
+        pyautogui.hotkey("ctrl", "v")
+
+
+def _find_filename_edit(dialog):
     for candidate in (
-        dict(auto_id="1001", control_type="Edit"),
-        dict(control_type="Edit"),
+        dict(title="File name:", auto_id="1001", control_type="Edit"),
+        dict(title="File name:", control_type="Edit"),
+        dict(auto_id="FileNameControlHost", control_type="ComboBox"),
     ):
         try:
-            edit = dialog.child_window(**candidate)
-            edit.wait("ready", timeout=2)
-            break
+            control = dialog.child_window(**candidate)
+            control.wait("ready", timeout=2)
+            if candidate.get("control_type") == "ComboBox":
+                edit = control.child_window(control_type="Edit")
+                edit.wait("ready", timeout=2)
+                return edit
+            return control
         except Exception:
-            edit = None
-    if edit is None:
-        raise NotepadAutomationError("Save As filename edit control was not found")
-    edit.set_edit_text(str(target_path))
+            pass
+
+    for edit in dialog.descendants(control_type="Edit"):
+        try:
+            info = edit.element_info
+            if edit.window_text() == "File name:" or info.automation_id == "1001":
+                edit.wait("ready", timeout=2)
+                return edit
+        except Exception:
+            pass
+    raise NotepadAutomationError("Save As filename edit control was not found")
 
 
 def _foreground_window_info() -> tuple[int, str, str]:
@@ -144,6 +176,7 @@ def save_as(target_path: Path, timeout_seconds: float = 10.0) -> None:
         raise NotepadAutomationError(f"Save As automation failed: {exc}") from exc
 
     # Handle overwrite confirmation if it appears.
+    confirmation_clicked = False
     for _ in range(20):
         try:
             confirm = desktop.window(title_re=r".*(Confirm|Replace|Save As).*")
@@ -151,12 +184,22 @@ def save_as(target_path: Path, timeout_seconds: float = 10.0) -> None:
                 for title in ("Yes", "Replace", "OK"):
                     try:
                         confirm.child_window(title=title, control_type="Button").click_input()
-                        return
+                        confirmation_clicked = True
+                        break
                     except Exception:
                         pass
+                if confirmation_clicked:
+                    break
         except Exception:
             pass
         time.sleep(0.1)
+
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        if target_path.exists():
+            return
+        time.sleep(0.1)
+    raise NotepadAutomationError(f"Save As did not create the expected file: {target_path}")
 
 
 def close_notepad(window) -> None:
