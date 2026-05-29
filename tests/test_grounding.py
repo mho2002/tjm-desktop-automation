@@ -72,6 +72,23 @@ def test_local_grounder_ambiguity(monkeypatch) -> None:
     assert "ambiguous" in result.explanation
 
 
+def test_local_grounder_collapses_duplicate_hits(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "tjm_automation.grounding.opencv_grounder.generate_candidates",
+        lambda image, instruction: [
+            candidate("a", (10, 10, 80, 80), 0.9),
+            candidate("duplicate", (20, 20, 90, 90), 0.88),
+            candidate("far", (180, 180, 240, 240), 0.65),
+        ],
+    )
+    result = LocalGrounder(GroundingConfig(ambiguity_margin=0.15)).ground(
+        "Find the Notepad desktop shortcut icon.",
+        Image.new("RGB", (300, 300), "white"),
+    )
+    assert result.found is True
+    assert result.center == (45, 45)
+
+
 def test_local_grounder_success(monkeypatch) -> None:
     monkeypatch.setattr(
         "tjm_automation.grounding.opencv_grounder.generate_candidates",

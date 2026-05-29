@@ -97,14 +97,21 @@ def template_candidates(image: Image.Image, *, instruction: str) -> list[Candida
             if size[0] >= width or size[1] >= usable_height:
                 continue
             rgba = template.convert("RGBA").resize(size, Image.Resampling.LANCZOS)
-            # Transparent icon pixels become black here; normalized correlation is still
-            # effective because the non-transparent icon structure dominates the patch.
-            templ = cv2.cvtColor(np.array(rgba.convert("RGB")), cv2.COLOR_RGB2BGR)
-            result = cv2.matchTemplate(screen, templ, cv2.TM_CCOEFF_NORMED)
+            rgba_array = np.array(rgba)
+            templ = cv2.cvtColor(rgba_array[:, :, :3], cv2.COLOR_RGB2BGR)
+            alpha = rgba_array[:, :, 3]
+            mask = np.where(alpha > 16, 255, 0).astype(np.uint8)
+            if np.count_nonzero(mask) < 20:
+                continue
+            result = cv2.matchTemplate(screen, templ, cv2.TM_SQDIFF_NORMED, mask=mask)
             if result.size == 0:
                 continue
-            _min_value, max_value, _min_location, max_location = cv2.minMaxLoc(result)
-            raw_hits.append((float(max_value), int(max_location[0]), int(max_location[1]), size, template_index))
+            result = np.nan_to_num(result, nan=1.0, posinf=1.0, neginf=1.0)
+            min_value, _max_value, min_location, _max_location = cv2.minMaxLoc(result)
+            similarity = 1.0 - float(min_value)
+            raw_hits.append(
+                (similarity, int(min_location[0]), int(min_location[1]), size, template_index)
+            )
     if not raw_hits:
         return []
 

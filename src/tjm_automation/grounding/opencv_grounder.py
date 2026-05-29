@@ -6,8 +6,24 @@ from PIL import Image
 
 from tjm_automation.config import GroundingConfig
 from tjm_automation.grounding.candidate_generation import generate_candidates
-from tjm_automation.grounding.scoring import nms
-from tjm_automation.models import GroundingResult
+from tjm_automation.grounding.scoring import iou, nms
+from tjm_automation.models import CandidateBox, GroundingResult
+
+
+def _same_visual_target(a: CandidateBox, b: CandidateBox) -> bool:
+    ax, ay = a.center
+    bx, by = b.center
+    center_distance = ((ax - bx) ** 2 + (ay - by) ** 2) ** 0.5
+    return center_distance <= 70 or iou(a.box, b.box) >= 0.15
+
+
+def _collapse_duplicate_targets(candidates: list[CandidateBox]) -> list[CandidateBox]:
+    """Remove multiple template/contour hits that refer to the same visual icon."""
+    collapsed: list[CandidateBox] = []
+    for candidate in candidates:
+        if all(not _same_visual_target(candidate, existing) for existing in collapsed):
+            collapsed.append(candidate)
+    return collapsed
 
 
 class LocalGrounder:
@@ -17,7 +33,9 @@ class LocalGrounder:
         self.config = config or GroundingConfig()
 
     def ground(self, instruction: str, screenshot: Image.Image) -> GroundingResult:
-        candidates = nms(generate_candidates(screenshot, instruction=instruction))
+        candidates = _collapse_duplicate_targets(
+            nms(generate_candidates(screenshot, instruction=instruction))
+        )
         if not candidates:
             return GroundingResult(
                 found=False,

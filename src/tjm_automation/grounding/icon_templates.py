@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+from functools import lru_cache
 from ctypes import wintypes
 from pathlib import Path
 
@@ -16,6 +17,10 @@ from PIL import Image
 BI_RGB = 0
 DIB_RGB_COLORS = 0
 DI_NORMAL = 0x0003
+MAX_PATH = 260
+SHGFI_ICON = 0x000000100
+SHGFI_LARGEICON = 0x000000000
+SHGFI_SMALLICON = 0x000000001
 
 
 class BITMAPINFOHEADER(ctypes.Structure):
@@ -38,6 +43,16 @@ class BITMAPINFO(ctypes.Structure):
     _fields_ = [("bmiHeader", BITMAPINFOHEADER), ("bmiColors", wintypes.DWORD * 3)]
 
 
+class SHFILEINFOW(ctypes.Structure):
+    _fields_ = [
+        ("hIcon", wintypes.HICON),
+        ("iIcon", ctypes.c_int),
+        ("dwAttributes", wintypes.DWORD),
+        ("szDisplayName", wintypes.WCHAR * MAX_PATH),
+        ("szTypeName", wintypes.WCHAR * 80),
+    ]
+
+
 def _notepad_resource_paths() -> list[Path]:
     windir = os.environ.get("WINDIR", r"C:\Windows")
     candidates = [
@@ -45,6 +60,22 @@ def _notepad_resource_paths() -> list[Path]:
         Path(windir) / "notepad.exe",
     ]
     return [path for path in candidates if path.exists()]
+
+
+def _desktop_path() -> Path:
+    try:
+        from tjm_automation.windows_utils import get_desktop_path
+
+        return get_desktop_path()
+    except Exception:
+        return Path.home() / "Desktop"
+
+
+def _notepad_shortcut_paths() -> list[Path]:
+    desktop = _desktop_path()
+    if not desktop.exists():
+        return []
+    return sorted(path for path in desktop.glob("*.lnk") if "notepad" in path.stem.casefold())
 
 
 def _hicon_to_image(hicon: int, size: int) -> Image.Image | None:
@@ -77,6 +108,41 @@ def _hicon_to_image(hicon: int, size: int) -> Image.Image | None:
         user32.ReleaseDC(None, screen_dc)
 
 
+def _extract_shell_icon_templates(shortcut_path: Path) -> list[Image.Image]:
+    """Extract the icon Windows displays for a shortcut without launching it."""
+    shell32 = ctypes.windll.shell32
+    user32 = ctypes.windll.user32
+    shell32.SHGetFileInfoW.restype = ctypes.c_void_p
+    shell32.SHGetFileInfoW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        ctypes.POINTER(SHFILEINFOW),
+        wintypes.UINT,
+        wintypes.UINT,
+    ]
+    templates: list[Image.Image] = []
+    for icon_flag in (SHGFI_LARGEICON, SHGFI_SMALLICON):
+        info = SHFILEINFOW()
+        result = shell32.SHGetFileInfoW(
+            str(shortcut_path),
+            0,
+            ctypes.byref(info),
+            ctypes.sizeof(info),
+            SHGFI_ICON | icon_flag,
+        )
+        if not result or not info.hIcon:
+            continue
+        try:
+            for size in (32, 48, 64):
+                image = _hicon_to_image(int(info.hIcon), size)
+                if image is not None:
+                    templates.append(image)
+        finally:
+            user32.DestroyIcon(info.hIcon)
+    return templates
+
+
+@lru_cache(maxsize=1)
 def extract_notepad_templates() -> list[Image.Image]:
     """Extract Notepad icon images locally when running on Windows."""
     if not hasattr(ctypes, "windll"):
@@ -84,6 +150,8 @@ def extract_notepad_templates() -> list[Image.Image]:
     shell32 = ctypes.windll.shell32
     user32 = ctypes.windll.user32
     templates: list[Image.Image] = []
+    for shortcut_path in _notepad_shortcut_paths():
+        templates.extend(_extract_shell_icon_templates(shortcut_path))
     for resource_path in _notepad_resource_paths():
         large = (wintypes.HICON * 1)()
         small = (wintypes.HICON * 1)()
